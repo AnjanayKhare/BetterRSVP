@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>RSVP Reader</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="stylesheet" href="styles/main.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+  <script type="module" src="web/boot.js"></script>
+</head>
+<body>
+  <header>
+    <h1 id="title">RSVP Reader</h1>
+    <button id="lib" aria-label="Library">▤</button>
+    <button id="menu" aria-label="Menu">≡</button>
+    <button class="pri" id="open">Open</button>
+    <input
+      type="file"
+      id="file"
+      accept=".pdf,.epub,.txt,application/pdf,application/epub+zip,text/plain"
+      class="hide"
+    >
+  </header>
+
+  <main id="stage">
+    <div id="toast"></div>
+    <button id="whisper" type="button" aria-label="Show character details"></button>
+    <div id="peek"></div>
+    <div id="entityCard" role="dialog" aria-label="Character look-behind"></div>
+    <div id="empty">
+      <b>Read faster, one word at a time</b>
+      Open a PDF, EPUB or text file from your device. Scanned PDFs without selectable text won’t work.
+      <div id="shelf"></div>
+    </div>
+    <div class="guide hide" id="guide"></div>
+    <div id="word" class="hide"><span id="l"></span><span id="p"></span><span id="r"></span></div>
+    <div id="status"></div>
+    <div id="thin"><i id="thinf"></i></div>
+  </main>
+
+  <section id="ctrl" class="hide" aria-label="Playback controls">
+    <div class="row">
+      <small id="pos">0 / 0</small>
+      <input type="range" id="seek" min="0" max="0" value="0">
+      <small id="eta" class="eta-label"></small>
+    </div>
+    <div class="btns">
+      <button id="ps" aria-label="Previous sentence">⏮</button>
+      <button id="b10">−10</button>
+      <button class="pri play" id="play">Play</button>
+      <button id="f10">+10</button>
+      <button id="ns" aria-label="Next sentence">⏭</button>
+    </div>
+    <div class="btns chips">
+      <button data-r="10">↺ 10</button>
+      <button data-r="25">↺ 25</button>
+      <button data-r="50">↺ 50</button>
+      <button data-r="p">¶ start</button>
+    </div>
+    <div class="row spd">
+      <button id="sl" aria-label="Decrease speed">−</button>
+      <b id="wpmv">350 wpm</b>
+      <button id="sf" aria-label="Increase speed">+</button>
+    </div>
+  </section>
+
+  <div id="back" class="hide"></div>
+
+  <aside id="sheet" role="dialog" aria-label="Reader menu">
+    <div class="tabs">
+      <button data-t="Text">Text</button>
+      <button data-t="Secs">Sections</button>
+      <button data-t="Cast">Cast</button>
+      <button data-t="Jump">Jump</button>
+      <button data-t="Set">Settings</button>
+      <button id="x" aria-label="Close">✕</button>
+    </div>
+    <div id="pane">
+      <div id="tText"></div>
+      <div id="tSecs"></div>
+      <div id="tCast"></div>
+      <div id="tJump">
+        <p class="hint" id="jInfo"></p>
+        <div class="set">
+          <span>Go to page</span>
+          <span class="inline-row">
+            <input type="number" id="jp" inputmode="numeric" min="1">
+            <button class="pri" id="jgo">Go</button>
+          </span>
+        </div>
+        <div class="set">
+          <span>Nudge</span>
+          <span class="inline-row">
+            <button id="jm">−10 pages</button>
+            <button id="jpl">+10 pages</button>
+          </span>
+        </div>
+        <div class="set">
+          <span>Percent</span>
+          <input type="range" id="jpct" min="0" max="100" step="1">
+        </div>
+        <p class="hint spaced" id="jnote"></p>
+      </div>
+      <div id="tSet">
+        <div class="set">
+          <span>Text size</span>
+          <input type="range" id="size" min="28" max="76" step="2">
+        </div>
+        <div class="set">
+          <span>Font</span>
+          <select id="font">
+            <option value="serif">Serif</option>
+            <option value="sans">Sans</option>
+            <option value="mono">Mono</option>
+          </select>
+        </div>
+        <div class="set">
+          <span>Theme</span>
+          <select id="theme">
+            <option value="">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+        <div class="set">
+          <span>Pacing</span>
+          <select id="pace">
+            <option value="0.35">Steady</option>
+            <option value="1">Natural</option>
+            <option value="1.6">Expressive</option>
+          </select>
+        </div>
+        <div class="set">
+          <span>Hide controls while reading</span>
+          <input type="checkbox" id="imm">
+        </div>
+        <div class="set">
+          <span>Highlight focus letter</span>
+          <input type="checkbox" id="orp">
+        </div>
+        <div class="set">
+          <span>Longer pause at punctuation</span>
+          <input type="checkbox" id="punct">
+        </div>
+        <div class="set">
+          <span>Ease in after pausing</span>
+          <input type="checkbox" id="ramp">
+        </div>
+        <div class="set">
+          <span>Show returning character hints</span>
+          <input type="checkbox" id="whisper">
+        </div>
+        <div class="set">
+          <span>Memory calibration</span>
+          <button id="resetCal" type="button">Reset</button>
+        </div>
+        <p class="hint spaced">
+          Gestures: tap = play/pause · swipe ← → = next/previous sentence · drag ↑ ↓ = speed · hold = peek back, then drag sideways to scrub. Press <b>E</b> to look up a character.
+        </p>
+      </div>
+    </div>
+  </aside>
+</body>
+</html>

@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RSVP Reader</title>
+<meta name="claude:search" content="A speed-reading app that flashes one word at a time (RSVP) with a highlighted focus letter. Open a PDF, EPUB or text file on your phone, then control it with swipes: left/right for sentences, up/down for speed. Includes a tap-to-jump text view, chapter list and display settings. Spritz-style reader.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root{--bg:#faf8f4;--fg:#1c1b19;--mute:#76726a;--card:#fff;--line:#e4dfd5;--acc:#d6402b;--fs:46px;--gh:88px;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121212;--fg:#ecebe7;--mute:#8d8a83;--card:#1c1c1b;--line:#2d2c2a;--acc:#ff6a52}}
+:root[data-theme="dark"]{--bg:#121212;--fg:#ecebe7;--mute:#8d8a83;--card:#1c1c1b;--line:#2d2c2a;--acc:#ff6a52}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;max-width:720px;margin:0 auto;overscroll-behavior:none}
+header{display:flex;align-items:center;gap:8px;padding:10px 14px}
+header h1{font-size:15px;font-weight:600;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;cursor:pointer}
+button:active{transform:scale(.96)}
+button.pri{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:600}
+#stage{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative;user-select:none;-webkit-user-select:none;touch-action:none;min-height:0}
+.guide{position:absolute;left:0;right:0;top:50%;height:var(--gh);transform:translateY(-50%);border-top:1px solid var(--line);border-bottom:1px solid var(--line);pointer-events:none}
+.guide::before,.guide::after{content:"";position:absolute;left:50%;width:1px;height:12px;background:var(--acc)}
+.guide::before{top:0}.guide::after{bottom:0}
+#word{display:flex;width:100%;font-family:Georgia,"Times New Roman",serif;font-size:var(--fs);line-height:var(--gh);white-space:pre;pointer-events:none}
+#word.sans{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+#word.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+#word span{display:block}
+#l{width:50%;text-align:right}#r{width:50%;text-align:left}
+#p{color:var(--acc);font-weight:700}
+#word.plain #p{color:inherit;font-weight:inherit}
+#empty{text-align:center;padding:24px;color:var(--mute);line-height:1.5}
+#empty b{display:block;color:var(--fg);font-size:20px;margin-bottom:8px}
+#status{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:12px;color:var(--mute);padding:0 16px;pointer-events:none}
+#toast{position:absolute;top:14px;background:var(--fg);color:var(--bg);padding:6px 14px;border-radius:99px;font-size:13px;opacity:0;transition:opacity .15s;pointer-events:none}
+#toast.show{opacity:.92}
+#ctrl{padding:8px 14px calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:12px}
+.row{display:flex;align-items:center;gap:10px}
+.row input[type=range]{flex:1;accent-color:var(--acc);height:28px}
+.row small{color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums;min-width:84px}
+.btns{display:flex;justify-content:center;gap:8px}
+.btns button{padding:12px 0;flex:1;font-size:15px}
+.btns .play{flex:1.8}
+.spd{justify-content:center}
+.spd button{width:48px;padding:8px 0;font-size:18px}
+.spd b{min-width:92px;text-align:center;font-variant-numeric:tabular-nums}
+.hide{display:none!important}
+#back{position:fixed;inset:0;background:#0007;z-index:5}
+#sheet{position:fixed;left:50%;bottom:0;width:100%;max-width:720px;height:72%;transform:translate(-50%,105%);transition:transform .25s;z-index:6;background:var(--card);border-radius:18px 18px 0 0;border:1px solid var(--line);display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom,0px)}
+#sheet.open{transform:translate(-50%,0)}
+.tabs{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;padding:8px 0;font-size:14px}.tabs button.on{background:var(--fg);color:var(--bg)}
+.tabs #x{flex:0 0 44px}
+#pane{flex:1;overflow:auto;padding:14px;-webkit-overflow-scrolling:touch}
+#tText{line-height:1.8;font-size:17px;font-family:Georgia,serif}
+#tText .w{cursor:pointer;border-radius:4px;padding:1px 0}
+#tText .cur{background:var(--acc);color:#fff;padding:1px 3px}
+.hint{color:var(--mute);font-size:13px;margin:0 0 10px;font-family:system-ui,sans-serif}
+.sec{display:flex;width:100%;justify-content:space-between;margin-bottom:6px;text-align:left}
+.sec.cur{border-color:var(--acc)}
+.sec small{color:var(--mute)}
+.set{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.set input[type=range]{width:50%;accent-color:var(--acc)}
+.set input[type=checkbox]{width:22px;height:22px;accent-color:var(--acc)}
+input[type=number]{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px;width:96px;text-align:center}
+#pos{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+#stage.lib{touch-action:auto}
+#empty{width:100%;max-height:100%;overflow:auto}
+#shelf{margin-top:18px;display:flex;flex-direction:column;gap:8px;text-align:left}
+.bk{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;cursor:pointer;color:var(--fg)}
+.bk>div{flex:1;min-width:0}
+#shelf .bk b{font-size:15px;margin:0 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bk small{color:var(--mute);font-size:12px}
+.bar{height:4px;background:var(--line);border-radius:4px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.bk button{padding:6px 10px;font-size:13px}
+#peek{position:absolute;top:10px;left:14px;right:14px;max-height:42%;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;font-family:Georgia,serif;font-size:17px;line-height:1.55;opacity:0;pointer-events:none;transform:translateY(-6px);transition:opacity .12s,transform .12s;z-index:2}
+#peek.on{opacity:1;transform:none}
+#peek mark{background:var(--acc);color:#fff;border-radius:4px;padding:0 3px}
+#peek .nx{color:var(--mute)}
+.chips button{font-size:13px;padding:9px 0;color:var(--mute)}
+header,#ctrl>*{transition:opacity .6s}
+body.imm header,body.imm #ctrl>*{opacity:0;pointer-events:none}
+#thin{position:absolute;left:0;right:0;bottom:0;height:2px;pointer-events:none}
+#thin i{display:block;height:100%;width:0;background:var(--acc);opacity:.55}
+#tText .page{max-width:34em;margin:18px auto}
+#tText p{margin:0 0 .85em;text-indent:1.4em;text-align:left;hyphens:auto}
+#tText p.cont{text-indent:0}
+#tText h3{font-size:1.25em;line-height:1.3;margin:1.5em 0 .8em;text-align:center}
+.tnav{display:flex;gap:8px;align-items:center;font-family:system-ui,sans-serif}
+.tnav button{padding:8px 16px;font-size:16px}.tnav button:nth-child(2){flex:1;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">RSVP Reader</h1>
+  <button id="lib" aria-label="Library">▤</button><button id="menu" aria-label="Menu">≡</button>
+  <button class="pri" id="open">Open</button>
+  <input type="file" id="file" accept=".pdf,.epub,.txt,application/pdf,application/epub+zip,text/plain" class="hide">
+</header>
+<div id="stage">
+  <div id="toast"></div><div id="peek"></div>
+  <div id="empty"><b>Read faster, one word at a time</b>Open a PDF, EPUB or text file from your device. Scanned PDFs without selectable text won’t work.<div id="shelf"></div></div>
+  <div class="guide hide" id="guide"></div>
+  <div id="word" class="hide"><span id="l"></span><span id="p"></span><span id="r"></span></div>
+  <div id="status"></div><div id="thin"><i id="thinf"></i></div>
+</div>
+<div id="ctrl" class="hide">
+  <div class="row"><small id="pos">0 / 0</small><input type="range" id="seek" min="0" max="0" value="0"><small id="eta" style="text-align:right"></small></div>
+  <div class="btns"><button id="ps">⏮</button><button id="b10">−10</button><button class="pri play" id="play">Play</button><button id="f10">+10</button><button id="ns">⏭</button></div>
+  <div class="btns chips"><button data-r="10">↺ 10</button><button data-r="25">↺ 25</button><button data-r="50">↺ 50</button><button data-r="p">¶ start</button></div>
+  <div class="row spd"><button id="sl">−</button><b id="wpmv">350 wpm</b><button id="sf">+</button></div>
+</div>
+<div id="back" class="hide"></div>
+<div id="sheet" role="dialog">
+  <div class="tabs"><button data-t="Text">Text</button><button data-t="Secs">Sections</button><button data-t="Jump">Jump</button><button data-t="Set">Settings</button><button id="x" aria-label="Close">✕</button></div>
+  <div id="pane">
+    <div id="tText"></div>
+    <div id="tSecs"></div>
+    <div id="tJump">
+      <p class="hint" id="jInfo"></p>
+      <div class="set"><span>Go to page</span><span style="display:flex;gap:8px"><input type="number" id="jp" inputmode="numeric" min="1"><button class="pri" id="jgo">Go</button></span></div>
+      <div class="set"><span>Nudge</span><span style="display:flex;gap:8px"><button id="jm">−10 pages</button><button id="jpl">+10 pages</button></span></div>
+      <div class="set"><span>Percent</span><input type="range" id="jpct" min="0" max="100" step="1"></div>
+      <p class="hint" id="jnote" style="margin-top:14px"></p>
+    </div>
+    <div id="tSet">
+      <div class="set"><span>Text size</span><input type="range" id="size" min="28" max="76" step="2"></div>
+      <div class="set"><span>Font</span><select id="font"><option value="serif">Serif</option><option value="sans">Sans</option><option value="mono">Mono</option></select></div>
+      <div class="set"><span>Theme</span><select id="theme"><option value="">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+      <div class="set"><span>Pacing</span><select id="pace"><option value="0.35">Steady</option><option value="1">Natural</option><option value="1.6">Expressive</option></select></div>
+      <div class="set"><span>Hide controls while reading</span><input type="checkbox" id="imm"></div>
+      <div class="set"><span>Highlight focus letter</span><input type="checkbox" id="orp"></div>
+      <div class="set"><span>Longer pause at punctuation</span><input type="checkbox" id="punct"></div>
+      <div class="set"><span>Ease in after pausing</span><input type="checkbox" id="ramp"></div>
+      <p class="hint" style="margin-top:14px">Gestures: tap = play/pause · swipe ← → = next/previous sentence · drag ↑ ↓ = speed · hold = peek back, then drag sideways to scrub.</p>
+    </div>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id),root=document.documentElement;
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let P={wpm:350,size:46,font:'serif',theme:'',orp:true,punct:true,ramp:true,pace:1,imm:true};
+try{Object.assign(P,JSON.parse(store.get('rsvp:prefs')||'{}'))}catch(e){}
+let words=[],sent=[0],secs=[],idx=0,timer=null,playing=false,key='',ramp=0,lock=null,tIdx=0;
+if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+function applyPrefs(){
+  root.style.setProperty('--fs',P.size+'px');root.style.setProperty('--gh',Math.round(P.size*1.9)+'px');
+  const w=$('word');w.classList.toggle('sans',P.font==='sans');w.classList.toggle('mono',P.font==='mono');w.classList.toggle('plain',!P.orp);
+  if(P.theme)root.dataset.theme=P.theme;else delete root.dataset.theme;
+  $('wpmv').textContent=P.wpm+' wpm';
+  $('size').value=P.size;$('font').value=P.font;$('theme').value=P.theme;$('pace').value=String(P.pace);
+  ['orp','punct','ramp','imm'].forEach(k=>$(k).checked=!!P[k]);
+  store.set('rsvp:prefs',JSON.stringify(P));if(words.length){if(paceSig!==P.pace+'|'+P.punct+'|'+words.length)buildPace();show()}
+}
+$('size').oninput=e=>{P.size=+e.target.value;applyPrefs()};
+$('font').onchange=e=>{P.font=e.target.value;applyPrefs()};
+$('theme').onchange=e=>{P.theme=e.target.value;applyPrefs()};
+$('pace').onchange=e=>{P.pace=+e.target.value;applyPrefs()};
+['orp','punct','ramp','imm'].forEach(k=>$(k).onchange=e=>{P[k]=e.target.checked;applyPrefs()});
+
+let tt;function toast(s){const t=$('toast');t.textContent=s;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),900)}
+function setStatus(s){$('status').textContent=s}
+function setWpm(v){v=Math.max(100,Math.min(1000,v));if(v===P.wpm)return;P.wpm=v;applyPrefs();toast(v+' wpm')}
+
+$('open').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;pause();setStatus('Loading…');
+  try{const n=f.name.toLowerCase();let parts;
+    if(n.endsWith('.pdf'))parts=await readPdf(f);else if(n.endsWith('.epub'))parts=await readEpub(f);else parts=[{label:'Start',text:await f.text()}];
+    load(f,parts)}catch(err){setStatus('Could not read that file.');console.error(err)}
+  e.target.value=''};
+async function readPdf(f){const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;const out=[];
+  const pgs=[];
+  for(let i=1;i<=pdf.numPages;i++){setStatus('Page '+i+' / '+pdf.numPages);const c=await (await pdf.getPage(i)).getTextContent();
+    const rows={};for(const x of c.items){if(!x.str.trim())continue;const y=Math.round(x.transform[5]/3);(rows[y]=rows[y]||[]).push([x.transform[4],x.str])}
+    {const ys=Object.keys(rows).map(Number).sort((a,b)=>b-a),gaps=ys.slice(1).map((y,j)=>ys[j]-y).sort((a,b)=>a-b),med=gaps.length?gaps[gaps.length>>1]:0,lines=ys.map(y=>rows[y].sort((a,b)=>a[0]-b[0])),mx=Math.min(...lines.map(r=>r[0][0]));
+    pgs.push(lines.map((r,j)=>({s:r.map(q=>q[1]).join(' ').replace(/\s+/g,' ').trim(),b:(j>0&&med>0&&ys[j-1]-ys[j]>med*1.45)||r[0][0]-mx>8})))}}
+  const nz=s=>s.replace(/\d+/g,'#').toLowerCase(),cnt={};
+  for(const L of pgs)for(const s of new Set([...L.slice(0,2),...L.slice(-2)].map(o=>o.s)))cnt[nz(s)]=(cnt[nz(s)]||0)+1;
+  const lim=Math.max(3,pgs.length*0.3);
+  pgs.forEach((L,k)=>{const n=L.length;const keep=L.filter((o,j)=>!((j<2||j>=n-2)&&(cnt[nz(o.s)]>=lim||/^(page\s*)?\d{1,4}$/i.test(o.s))));
+    out.push({label:'Page '+(k+1),pg:k+1,text:keep.map(o=>(o.b?'\n\n':' ')+o.s).join('').replace(/([a-z])- ([a-z])/g,'$1$2')})});
+  out.pages=pdf.numPages;
+  return out}
+async function readEpub(f){const zip=await JSZip.loadAsync(await f.arrayBuffer());
+  const rd=async p=>{const z=zip.file(p)||zip.file(decodeURIComponent(p));return z?z.async('string'):''};
+  const X=s=>new DOMParser().parseFromString(s,'text/xml');
+  const rt=X(await rd('META-INF/container.xml')).querySelector('rootfile').getAttribute('full-path');
+  const opf=X(await rd(rt)),dir=rt.includes('/')?rt.slice(0,rt.lastIndexOf('/')+1):'';
+  const man={};opf.querySelectorAll('manifest > item').forEach(i=>man[i.getAttribute('id')]=i.getAttribute('href'));
+  const refs=[...opf.querySelectorAll('spine > itemref')],out=[];
+  for(let i=0;i<refs.length;i++){setStatus('Section '+(i+1)+' / '+refs.length);const h=man[refs[i].getAttribute('idref')];if(!h)continue;
+    const d=new DOMParser().parseFromString(await rd(dir+h),'text/html');
+    d.querySelectorAll('script,style').forEach(e=>e.remove());
+    const hd=d.querySelector('h1,h2,h3');const label=hd&&hd.textContent.trim()?hd.textContent.trim().replace(/\s+/g,' ').slice(0,60):'Section '+(i+1);
+    
+    const bl=[...d.body.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,pre,dt,dd')].filter(e=>!e.querySelector('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,pre,dt,dd'));
+    const text=bl.length?bl.map(e=>{const t=e.textContent.replace(/\s+/g,' ').trim();return t?(/^H[1-3]$/.test(e.tagName)?'\u0001':'')+t:''}).filter(Boolean).join('\n\n'):(d.body?d.body.textContent:'');
+    out.push({label,text})}
+  return out}
+
+// library: books are kept in IndexedDB so they reopen instantly
+let db=null;
+function idb(){return new Promise(res=>{try{const r=indexedDB.open('rsvp',1);r.onupgradeneeded=()=>{r.result.createObjectStore('meta',{keyPath:'id'});r.result.createObjectStore('text')};r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}})}
+const rq=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function dbPut(meta,text){try{db=db||await idb();if(!db)return;const t=db.transaction(['meta','text'],'readwrite');t.objectStore('meta').put(meta);t.objectStore('text').put(text,meta.id)}catch(e){}}
+async function dbMetas(){try{db=db||await idb();return db?await rq(db.transaction('meta').objectStore('meta').getAll()):[]}catch(e){return[]}}
+async function dbDel(id){try{db=db||await idb();const t=db.transaction(['meta','text'],'readwrite');t.objectStore('meta').delete(id);t.objectStore('text').delete(id)}catch(e){}}
+function save(){if(key){store.set(key,idx);store.set('rsvpt'+key.slice(4),Date.now())}}
+function shelfMode(on){$('stage').classList.toggle('lib',on);$('empty').classList.toggle('hide',!on);['guide','word','ctrl'].forEach(i=>$(i).classList.toggle('hide',on));if(on)renderShelf()}
+async function renderShelf(){const el=$('shelf');el.textContent='';
+  const ms=(await dbMetas()).sort((a,b)=>(+store.get('rsvpt:'+b.id)||b.added)-(+store.get('rsvpt:'+a.id)||a.added));
+  if(!ms.length)return;const h=document.createElement('p');h.className='hint';h.textContent='Your library';el.append(h);
+  for(const m of ms){const pos=parseInt(store.get('rsvp:'+m.id))||0,pc=Math.round(pos/Math.max(1,m.n-1)*100),left=Math.round((m.n-pos)/P.wpm);
+    const b=document.createElement('div');b.className='bk';const d=document.createElement('div');
+    const t=document.createElement('b');t.textContent=m.name.replace(/\.(pdf|epub|txt)$/i,'');
+    const s=document.createElement('small');s.textContent=pc+'% · '+(left<1?'<1 min':left>=60?(left/60).toFixed(1)+' h':left+' min')+' left';
+    const bar=document.createElement('div');bar.className='bar';const fill=document.createElement('i');fill.style.width=pc+'%';bar.append(fill);d.append(t,s,bar);
+    const x=document.createElement('button');x.textContent='✕';x.setAttribute('aria-label','Remove');
+    x.onclick=async e=>{e.stopPropagation();await dbDel(m.id);try{localStorage.removeItem('rsvp:'+m.id);localStorage.removeItem('rsvpt:'+m.id)}catch(_){}renderShelf()};
+    b.onclick=()=>openBook(m.id);b.append(d,x);el.append(b)}}
+async function openBook(id){setStatus('Opening…');
+  try{db=db||await idb();const t=db.transaction(['meta','text']);const m=await rq(t.objectStore('meta').get(id)),txt=await rq(t.objectStore('text').get(id));
+    words=txt.split(' ');secs=m.secs;pdfPages=m.pdfPages;if(!m.v)migrate(m,id);sent=[0];for(let i=1;i<words.length;i++)if(/[.!?]["”’)\]]?$/.test(words[i-1]))sent.push(i);
+    if(m.v){paras=m.paras||[];heads=m.heads||[]}fixParas();buildPace();key='rsvp:'+id;idx=Math.min(parseInt(store.get(key))||0,words.length-1);noRew=false;
+    $('title').textContent=m.name.replace(/\.(pdf|epub|txt)$/i,'');
+    shelfMode(false);$('seek').max=words.length-1;setStatus('Tap to play · swipe ← → for sentences · drag ↑ ↓ for speed');show();toast('Resuming at p. '+pageOf(idx))}
+  catch(e){setStatus('Could not open that book.')}}
+// books saved before dash-splitting: split words joined by em/en dashes and remap every saved index
+function migrate(m,id){const map=[],out=[];for(let i=0;i<words.length;i++){map[i]=out.length;for(const x of words[i].replace(/([^—–])([—–]+)(?=[^—–])/g,'$1$2 ').split(' '))out.push(x)}
+  map[words.length]=out.length;const old=parseInt(store.get('rsvp:'+id))||0,mp=i=>map[Math.min(i,words.length)];
+  secs=m.secs.map(s=>({...s,i:mp(s.i)}));paras=(m.paras||[]).map(mp);heads=(m.heads||[]).map(mp);
+  store.set('rsvp:'+id,mp(old));words=out;dbPut({...m,v:2,n:out.length,secs,paras,heads},out.join(' '))}
+function load(f,parts){words=[];secs=[];pdfPages=parts.pages||0;
+  paras=[];heads=[];
+  for(const p of parts){let first=true;
+    for(const q of p.text.split(/\n\s*\n/)){const hd=q.charCodeAt(0)===1,w=q.replace(/\u0001/g,'').replace(/\s+/g,' ').replace(/([^—–\s])([—–]+)(?=[^—–\s])/g,'$1$2 ').trim().split(' ').filter(Boolean);if(!w.length)continue;
+      if(first)secs.push({i:words.length,label:p.label,pg:p.pg});
+      if(!(first&&p.pg>1&&/^[a-z]/.test(w[0])))paras.push(words.length);
+      if(hd)heads.push(words.length);first=false;
+      for(let k=0;k<w.length;k++)words.push(w[k])}}
+  if(!words.length){setStatus('No readable text found.');return}
+  sent=[0];for(let i=1;i<words.length;i++)if(/[.!?]["”’)\]]?$/.test(words[i-1]))sent.push(i);
+  const id=f.name+':'+f.size;key='rsvp:'+id;idx=Math.min(parseInt(store.get(key))||0,words.length-1);fixParas();buildPace();dbPut({id,name:f.name,n:words.length,pdfPages,secs,paras,heads,v:2,added:Date.now()},words.join(' '));
+  $('title').textContent=f.name.replace(/\.(pdf|epub|txt)$/i,'');
+  shelfMode(false);
+  $('seek').max=words.length-1;setStatus('Tap to play · swipe ← → for sentences · drag ↑ ↓ for speed · tap the page number to jump');show()}
+
+let pdfPages=0,noRew=false,pAt=0,paras=[],heads=[],tp=1,pace=null,paceSig='',adapt=1,backs=[],nextAt=0,lp=0,immT=0;const WPP=275;
+// dynamic pacing: every word gets a weight (length, commonness, numbers, names, punctuation, paragraph breaks),
+// smoothed so it never jerks, then normalised so the average speed equals the chosen wpm
+const COMMON=new Set('the a an of to in and is it that was he she they his her i you for on with as at be by this had not but are from or have said there were what so we if one all would them their then when me my him up out no do'.split(' '));
+const SE=/[.!?]["”’)\]]?$/;
+function buildPace(){const n=words.length,S=P.pace,pp=0.5+0.5*S,a=new Float32Array(n),PS=new Set(paras),HS=new Set(heads);let ws=1,sum=0;
+  // book-wide word frequency (novelty) and per-paragraph difficulty drift
+  const ks=words.map(r=>r.toLowerCase().replace(/[^\p{L}\p{N}'’-]/gu,'')),fq=new Map(),seen=new Map(),dr=new Float32Array(n).fill(1);
+  for(const k of ks)fq.set(k,(fq.get(k)||0)+1);
+  {const pr=paras.length?paras:[0];let f=1;
+    for(let k=0;k<pr.length;k++){const s0=pr[k],e0=k+1<pr.length?pr[k+1]:n,m=Math.max(1,e0-s0);let tl=0,sc=0;
+      for(let i=s0;i<e0;i++){tl+=ks[i].length;if(SE.test(words[i]))sc++}
+      const D=Math.max(-1,Math.min(1,0.5*(tl/m-4.4)+0.5*((m/Math.max(1,sc)-16)/12))),dlg=/^[“"‘—]/.test(words[s0])?-0.08:0;
+      f=0.6*f+0.4*(1+(0.12*D+dlg)*Math.min(1,S));
+      for(let i=s0;i<e0;i++)dr[i]=f}}
+  for(let i=0;i<n;i++){const raw=words[i],w=raw.replace(/[^\p{L}\p{N}'’-]/gu,''),L=w.length,start=i===0||SE.test(words[i-1]);
+    let x=0.55+0.5*Math.log2(1+L/3);
+    if(COMMON.has(w.toLowerCase()))x*=0.85;if(/\d/.test(w))x*=1.35;if(w.includes('-'))x*=1.15;
+    const k=ks[i],c=(seen.get(k)||0)+1,fr=fq.get(k),cap=/^\p{Lu}/u.test(w);seen.set(k,c);
+    if(start)x*=1.1;
+    if(!COMMON.has(k)&&L>=4){if(cap&&!start)x*=c===1?1.5:c===2?1.25:c<=4?1.1:1;else if(c===1&&fr<=3)x*=1.3;else if(fr>=15)x*=0.93}
+    x=Math.min(2.2,Math.max(0.6,x));
+    ws=0.55*x+0.45*ws;let d=(1+S*(ws-1))*dr[i];
+    if(P.punct){if(SE.test(raw))d+=1.0*pp;else if(/[;:]["”’)\]]?$/.test(raw))d+=0.7*pp;else if(/[,—–]["”’)\]]?$/.test(raw))d+=0.45*pp}
+    if(PS.has(i))d+=0.6*pp;if(HS.has(i))d+=1.2*pp;
+    a[i]=d;sum+=d}
+  const m=sum/n||1;for(let i=0;i<n;i++)a[i]/=m;pace=a;paceSig=P.pace+'|'+P.punct+'|'+n}
+function fixParas(){if(paras.length>=words.length/600)return;paras=[0];let last=0;for(const s of sent)if(s-last>=90){paras.push(s);last=s}}
+function totalPages(){return pdfPages||Math.max(1,Math.ceil(words.length/WPP))}
+function pageOf(i){if(!pdfPages)return Math.floor(i/WPP)+1;let lo=0,hi=secs.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(secs[m].i<=i)lo=m;else hi=m-1}return secs[lo].pg||1}
+function pageStart(p){if(!pdfPages)return Math.min(words.length-1,(p-1)*WPP);for(const s of secs)if(s.pg>=p)return s.i;return words.length-1}
+// always keep the whole word on screen: shrink long words to fit and centre the focus letter on the guide
+const cv=document.createElement('canvas').getContext('2d');
+function fit(l,p,r){const el=$('word'),fam=getComputedStyle(el).fontFamily,fs=P.size;
+  cv.font=fs+'px '+fam;const wl=cv.measureText(l).width,wr=cv.measureText(r).width;cv.font='700 '+fs+'px '+fam;const wp=cv.measureText(p).width;
+  const half=$('stage').clientWidth/2-16,sc=Math.min(1,half/(Math.max(wl,wr)+wp/2||1));
+  el.style.fontSize=sc<1?(fs*sc).toFixed(1)+'px':'';el.style.transform='translateX('+(-wp*sc/2).toFixed(1)+'px)'}
+function orp(n){return n<=1?0:n<=5?1:n<=9?2:n<=13?3:4}
+function show(){const w=words[idx]||'',o=orp(w.length);
+  $('l').textContent=w.slice(0,o);$('p').textContent=w[o]||'';$('r').textContent=w.slice(o+1);fit(w.slice(0,o),w[o]||'',w.slice(o+1));$('thinf').style.width=(idx/Math.max(1,words.length-1)*100)+'%';
+  $('seek').value=idx;$('pos').textContent='p. '+pageOf(idx)+' / '+totalPages();
+  const m=(words.length-idx)/P.wpm;$('eta').textContent=m<1?'<1 min':Math.round(m)+' min left'}
+function sched(){const now=performance.now();if(!nextAt||nextAt<now-250)nextAt=now;nextAt+=delay();timer=setTimeout(step,Math.max(0,nextAt-now))}
+function delay(w){let d=60000/P.wpm*(pace?pace[idx]:1)/adapt;
+  
+  
+  if(P.ramp&&ramp>0){d*=1+0.9*ramp/8;ramp--}return d}
+function step(){if(idx>=words.length-1){pause();toast('The end');return}idx++;show();if(idx%25===0)save();if(idx%100===0&&adapt<1)adapt=Math.min(1,adapt+0.01);sched()}
+async function wake(on){try{if(on&&navigator.wakeLock)lock=await navigator.wakeLock.request('screen');else if(lock){await lock.release();lock=null}}catch(e){}}
+function play(){if(!words.length)return;if(idx>=words.length-1)idx=0;else if(!noRew&&idx>8&&Date.now()-pAt>4000)idx-=6;noRew=false;playing=true;ramp=8;$('play').textContent='Pause';setStatus('');wake(true);show();nextAt=0;sched();clearTimeout(immT);if(P.imm)immT=setTimeout(()=>{if(playing)document.body.classList.add('imm')},1800)}
+function pause(){playing=false;clearTimeout(timer);$('play').textContent='Play';wake(false);pAt=Date.now();nextAt=0;clearTimeout(immT);document.body.classList.remove('imm');save()}
+function toggle(){if($('stage').classList.contains('lib'))return;playing?pause():play()}
+function jump(n){if(!words.length)return;const was=playing;pause();idx=Math.max(0,Math.min(words.length-1,n));show();save();noRew=true;if(was)play()}
+function sIdx(i){let lo=0,hi=sent.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(sent[m]<=i)lo=m;else hi=m-1}return lo}
+function noteBack(){const t=Date.now();backs=backs.filter(x=>t-x<60000);backs.push(t);if(backs.length>=2){adapt=Math.max(0.75,adapt-0.06);backs=[];setTimeout(()=>toast('Easing pace to '+Math.round(P.wpm*adapt)+' wpm'),700)}}
+function prevSent(){noteBack();const s=sIdx(idx);jump(idx-sent[s]>2?sent[s]:sent[Math.max(0,s-1)]);toast('◀ sentence')}
+function nextSent(){jump(sent[Math.min(sent.length-1,sIdx(idx)+1)]);toast('sentence ▶')}
+$('play').onclick=toggle;$('ps').onclick=prevSent;$('ns').onclick=nextSent;
+$('b10').onclick=()=>{noteBack();jump(idx-10)};
+function prevPara(){if(!paras.length)return idx;let lo=0,hi=paras.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(paras[m]<=idx)lo=m;else hi=m-1}return idx-paras[lo]>2?paras[lo]:paras[Math.max(0,lo-1)]}
+document.querySelectorAll('.chips [data-r]').forEach(b=>b.onclick=()=>{noteBack();const r=b.dataset.r;jump(r==='p'?prevPara():idx-(+r))});
+// hold to peek: pauses and shows the last sentences; drag sideways to scrub word by word; release to continue
+function startPeek(){if(!g||g.mode||!words.length)return;g.mode='p';g.was=playing;g.base=idx;pause();$('peek').classList.add('on');drawPeek();try{navigator.vibrate&&navigator.vibrate(12)}catch(e){}}
+function drawPeek(){const el=$('peek');el.textContent='';let a=Math.max(0,idx-38);const si=sIdx(a);if(sent[si]<a&&si+1<sent.length&&sent[si+1]<=idx)a=sent[si+1];
+  const mk=document.createElement('mark');mk.textContent=words[idx];const nx=document.createElement('span');nx.className='nx';nx.textContent=' '+words.slice(idx+1,idx+9).join(' ');
+  el.append((a>0?'… ':'')+words.slice(a,idx).join(' ')+' ',mk,nx);
+  if(g&&g.mode==='p'&&idx!==g.base)toast((idx<g.base?'−':'+')+Math.abs(idx-g.base)+' words')}
+$('stage').oncontextmenu=e=>e.preventDefault();
+document.addEventListener('click',e=>{if(document.body.classList.contains('imm')&&!e.target.closest('#stage'))pause()});$('f10').onclick=()=>jump(idx+10);
+$('sl').onclick=()=>setWpm(P.wpm-25);$('sf').onclick=()=>setWpm(P.wpm+25);
+$('seek').oninput=e=>jump(parseInt(e.target.value));
+
+// stage gestures: tap = play/pause, horizontal swipe = sentence, vertical drag = speed
+let g=null;const st=$('stage');
+st.onpointerdown=e=>{if(e.target.closest('#empty'))return;g={x:e.clientX,y:e.clientY,w:P.wpm,mode:''};if(words.length)lp=setTimeout(startPeek,380);try{st.setPointerCapture(e.pointerId)}catch(_){}};
+st.onpointermove=e=>{if(!g)return;const dx=e.clientX-g.x,dy=e.clientY-g.y;
+  if(g.mode==='p'){const k=dx/9,s=Math.sign(k)*(Math.abs(k)+Math.pow(Math.abs(k),1.5)/20),n=Math.max(0,Math.min(words.length-1,g.base+Math.round(s)));if(n!==idx){idx=n;show();drawPeek()}return}
+  if(Math.abs(dx)>14||Math.abs(dy)>14)clearTimeout(lp);
+  if(!g.mode){if(Math.abs(dy)>14&&Math.abs(dy)>Math.abs(dx))g.mode='v';else if(Math.abs(dx)>14)g.mode='h'}
+  if(g.mode==='v')setWpm(g.w+Math.round(-dy/14)*25)};
+st.onpointerup=e=>{clearTimeout(lp);if(!g)return;const dx=e.clientX-g.x,m=g.mode,was=g.was;g=null;
+  if(m==='p'){$('peek').classList.remove('on');save();noRew=true;if(was)play();return}
+  if(!words.length)return;
+  if(!m)toggle();else if(m==='h'&&Math.abs(dx)>50)dx<0?nextSent():prevSent()};
+st.onpointercancel=()=>{clearTimeout(lp);if(g&&g.mode==='p'){$('peek').classList.remove('on');save();if(g.was){noRew=true;play()}}g=null};
+
+// sheet: text view (tap a word to jump), sections, settings
+function tab(t){document.querySelectorAll('.tabs [data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  ['Text','Secs','Jump','Set'].forEach(k=>$('t'+k).classList.toggle('hide',k!==t));
+  if(t==='Text')renderText();if(t==='Secs')renderSecs();if(t==='Jump')renderJump()}
+function renderText(p){const el=$('tText');el.textContent='';
+  if(!words.length){el.innerHTML='<p class="hint">Open a file to see its text here.</p>';return}
+  const T=totalPages();tp=Math.max(1,Math.min(T,Math.round(p||pageOf(idx))));
+  const a=pageStart(tp),b=tp>=T?words.length:pageStart(tp+1),PS=new Set(paras),HS=new Set(heads);
+  const nav=()=>{const n=document.createElement('div');n.className='tnav';
+    const mk=(t,f)=>{const x=document.createElement('button');x.textContent=t;x.onclick=f;return x};
+    n.append(mk('‹',()=>{renderText(tp-1);$('pane').scrollTop=0}),mk('Page '+tp+' / '+T+(tp===pageOf(idx)?'':' · back to my place'),()=>renderText(pageOf(idx))),mk('›',()=>{renderText(tp+1);$('pane').scrollTop=0}));return n};
+  const pg=document.createElement('div');pg.className='page';let cur=null;
+  if(a>=b)pg.innerHTML='<p class="hint">No text on this page.</p>';
+  for(let i=a;i<b;i++){
+    if(!cur||PS.has(i)||HS.has(i)){cur=document.createElement(HS.has(i)?'h3':'p');if(!PS.has(i)&&i===a)cur.className='cont';pg.append(cur)}
+    const s=document.createElement('span');s.className='w'+(i===idx?' cur':'');s.dataset.i=i;s.textContent=words[i];cur.append(s,' ')}
+  el.append(nav(),pg,nav());const c=el.querySelector('.cur');if(c)c.scrollIntoView({block:'center'});else $('pane').scrollTop=0}
+  
+  
+  
+  
+$('tText').onclick=e=>{const w=e.target.closest('.w');if(!w)return;closeSheet();jump(+w.dataset.i)};
+function renderSecs(){const el=$('tSecs');el.textContent='';if(!secs.length){el.innerHTML='<p class="hint">Open a file to see its pages or chapters here.</p>';return}
+  let cur=0;secs.forEach((s,k)=>{if(s.i<=idx)cur=k});
+  secs.forEach((s,k)=>{const b=document.createElement('button');b.className='sec'+(k===cur?' cur':'');
+    const a=document.createElement('span');a.textContent=s.label;const m=document.createElement('small');m.textContent=Math.round(s.i/words.length*100)+'%';b.append(a,m);
+    b.onclick=()=>{closeSheet();jump(s.i)};el.append(b)});
+  const c=el.querySelector('.cur');if(c)c.scrollIntoView({block:'center'})}
+function openSheet(t){pause();$('back').classList.remove('hide');$('sheet').classList.add('open');tab(t||'Text')}
+function closeSheet(){$('back').classList.add('hide');$('sheet').classList.remove('open')}
+$('menu').onclick=()=>openSheet(words.length?'Text':'Set');$('x').onclick=closeSheet;$('back').onclick=closeSheet;
+document.querySelectorAll('.tabs [data-t]').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+
+function renderJump(){const t=totalPages(),has=words.length>0,p=has?pageOf(idx):0,pc=has?Math.round(idx/(words.length-1||1)*100):0;
+  $('jInfo').textContent=has?'You’re on page '+p+' of '+t+' ('+pc+'%).':'Open a file to jump around.';
+  $('jp').value=has?p:'';$('jp').max=t;$('jpct').value=pc;
+  $('jnote').textContent=!has?'':pdfPages?'Page numbers match the PDF’s own pages.':'Page numbers are estimated for EPUB and text files (about '+WPP+' words per page), so they may not match a printed edition. Use the percentage to line up with another device.'}
+function goPage(p){if(!words.length)return;p=Math.max(1,Math.min(totalPages(),Math.round(p)||1));closeSheet();jump(pageStart(p));toast('Page '+p)}
+$('jgo').onclick=()=>goPage(+$('jp').value);
+$('jp').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();goPage(+$('jp').value)}};
+$('jm').onclick=()=>goPage(pageOf(idx)-10);$('jpl').onclick=()=>goPage(pageOf(idx)+10);
+$('jpct').onchange=e=>{if(!words.length)return;closeSheet();jump(Math.round(+e.target.value/100*(words.length-1)));toast(e.target.value+'%')};
+$('pos').onclick=()=>openSheet('Jump');
+$('lib').onclick=()=>{pause();shelfMode(true)};
+shelfMode(true);
+document.addEventListener('keydown',e=>{if(e.target.tagName==='SELECT'||e.target.type==='number')return;
+  if(e.code==='Space'){e.preventDefault();toggle()}
+  else if(e.code==='ArrowLeft')prevSent();else if(e.code==='ArrowRight')nextSent();
+  else if(e.code==='ArrowUp'){e.preventDefault();setWpm(P.wpm+25)}else if(e.code==='ArrowDown'){e.preventDefault();setWpm(P.wpm-25)}
+  else if(e.key===','&&!playing)jump(idx-1);else if(e.key==='.'&&!playing)jump(idx+1);else if(e.key==='Escape')closeSheet()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)pause()});
+applyPrefs();
+</script>
+</body>
+</html>
